@@ -40,6 +40,8 @@ create table if not exists accounts (
 alter table accounts add column if not exists event text not null default '';
 -- Cờ account bị ban: giữ nguyên trạng thái/ghi chú, chỉ loại khỏi Farm
 alter table accounts add column if not exists banned boolean not null default false;
+-- Cờ Special phụ: account có đồ nhưng không ưu tiên, vẫn ở Farm (ghi chú nằm ở cột note)
+alter table accounts add column if not exists minor boolean not null default false;
 create index if not exists idx_accounts_user on accounts(user_id, lower(acc_user));
 create index if not exists idx_accounts_status on accounts(user_id, status);
 create index if not exists idx_accounts_batch on accounts(user_id, batch);

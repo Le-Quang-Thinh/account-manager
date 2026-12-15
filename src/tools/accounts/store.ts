@@ -308,6 +308,7 @@ export function setSpecial(ids: number[], note?: string | null) {
   for (const a of S.accounts) {
     if (!set.has(a.id) || a.status === 'sold') continue
     a.status = 'special'
+    delete a.minor // thành Special thật: bỏ cờ Special phụ; không có ghi chú mới thì giữ ghi chú cũ
     if (note != null && note !== '') a.note = note
     n++
   }
@@ -403,7 +404,7 @@ export function bulkSpecial(text: string, defaultEvent = '') {
     if (!u) continue
     const a = idx.get(k)
     if (a?.status === 'sold') { miss.push(line); continue }
-    if (a) { a.status = 'special'; if (note) a.note = note; if (event) a.event = event; n++; continue }
+    if (a) { a.status = 'special'; delete a.minor; if (note) a.note = note; if (event) a.event = event; n++; continue }
     if (batch == null) batch = unknownBatch()
     const x: Account = { id: S.seq++, raw: acc, user: u, batch, status: 'special', inList: true, note, event, sale: '', soldAt: null, prev: 'special', addedAt: Date.now() }
     S.accounts.push(x)
@@ -479,6 +480,49 @@ export function setBanned(ids: number[], on: boolean) {
   return n
 }
 export const bannedAccounts = () => S.accounts.filter(a => a.banned)
+
+// Special phụ: account Farm có đồ nhưng không ưu tiên. Chỉ bật/tắt cờ minor, account VẪN ở Farm
+// (isFarm không xét cờ này: vẫn hiện ở Farm, vẫn tính số Farm của batch, vẫn có trong file xuất Farm, Xác nhận không loại).
+// Mỗi dòng "user", "user:pass" hoặc "user # ghi chú"; ghi chú (nếu có) ghi vào note. Bỏ đánh dấu giữ nguyên ghi chú.
+// Chỉ account đang Farm mới đánh dấu được; dòng không tìm thấy / không phải Farm trả lại trong miss (không tạo account mới).
+// n: số account đổi cờ (hoặc được cập nhật ghi chú); same: đã ở đúng trạng thái sẵn; notFarm: số dòng bỏ qua vì không phải Farm.
+export function setMinorList(text: string, on: boolean) {
+  const idx = new Map<string, Account>()
+  for (const a of S.accounts) idx.set(a.user.toLowerCase(), a)
+  let n = 0, same = 0, notFarm = 0
+  const miss: string[] = [], seen = new Set<string>()
+  for (let line of text.split(/\r?\n/)) {
+    line = line.trim()
+    if (!line) continue
+    const p = line.indexOf('#')
+    const u = parseUser((p >= 0 ? line.slice(0, p) : line).trim()), k = u.toLowerCase()
+    const note = p >= 0 ? line.slice(p + 1).trim() : ''
+    if (!u || seen.has(k)) continue
+    seen.add(k)
+    const a = idx.get(k)
+    if (!a) { miss.push(line); continue }
+    if (!on) { if (a.minor) { delete a.minor; n++ } else same++; continue }
+    if (a.status !== 'farm') { miss.push(line); notFarm++; continue }
+    const noteChanged = !!note && a.note !== note
+    if (noteChanged) a.note = note
+    if (a.minor && !noteChanged) { same++; continue }
+    a.minor = true
+    n++
+  }
+  return { n, same, notFarm, miss }
+}
+export function setMinor(ids: number[], on: boolean) {
+  const set = new Set(ids)
+  let n = 0
+  for (const a of S.accounts) {
+    if (!set.has(a.id) || !!a.minor === on) continue
+    if (on && a.status !== 'farm') continue
+    if (on) a.minor = true; else delete a.minor
+    n++
+  }
+  return n
+}
+export const minorAccounts = () => S.accounts.filter(a => a.minor && a.status === 'farm')
 
 // XÁC NHẬN: loại Special, Đã bán và account bị ban khỏi tab Danh sách, chỉ để lại Farm.
 // Dữ liệu không mất: Special/Đã bán vẫn còn nguyên ở tab riêng của chúng, cờ ban vẫn giữ.
@@ -574,8 +618,8 @@ export function fmtDate(t: number | null) {
   return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 export function toCSV(list: Account[]) {
-  const head = ['STT', 'Batch', 'Tài khoản (nguyên dòng)', 'Trạng thái', 'Bị ban', 'Event', 'Ghi chú / Special', 'Thông tin bán', 'Ngày bán']
-  const rows = list.map((a, i) => [i + 1, batchLabel(a.batch), a.raw, STL[a.status], a.banned ? 'Có' : '', a.event || '', a.note, a.sale, fmtDate(a.soldAt)])
+  const head = ['STT', 'Batch', 'Tài khoản (nguyên dòng)', 'Trạng thái', 'Bị ban', 'Special phụ', 'Event', 'Ghi chú / Special', 'Thông tin bán', 'Ngày bán']
+  const rows = list.map((a, i) => [i + 1, batchLabel(a.batch), a.raw, STL[a.status], a.banned ? 'Có' : '', a.minor ? 'Có' : '', a.event || '', a.note, a.sale, fmtDate(a.soldAt)])
   return '﻿' + [head, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n')
 }
 // Gắn ghi chú (tag): account Farm thì chuyển sang Special kèm ghi chú, còn lại chỉ đổi ghi chú

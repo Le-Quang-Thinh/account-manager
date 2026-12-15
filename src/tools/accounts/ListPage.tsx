@@ -4,7 +4,7 @@ import {
   S, STL, fmtDate, noteGroups, noteOrder, inListAccounts, inListFarm,
   chunkByBatch, chunkByNote, rawText, rawTextNote, toCSV, setSpecial, setFarm, setNote, sell, unsell,
   editRaw, moveBatch, batchIds, farmCount,
-  confirmList, applyTag, addTags, pickTags, isFarm, matchStatus, setBanned,
+  confirmList, applyTag, addTags, pickTags, isFarm, matchStatus, setBanned, setMinor,
   PAGE,
 } from './store'
 import { stamp, fmtShort, download, copyText } from '../../shared/lib/browser'
@@ -17,7 +17,7 @@ import type { Account, Ctx, Status, StatusFilter } from './types'
 const TITLES: Record<string, string> = { list: 'Danh sách', farm: 'Farm', special: 'Special', sold: 'Đã bán', banned: 'Bị ban' }
 const HINTS: Record<string, string> = {
   list: 'Danh sách giữ lại account khi bạn đánh dấu Special hoặc bán. Bấm Xác nhận để lọc còn Farm và tải .zip.',
-  farm: 'Chọn ghi chú ở ô bên phải để chuyển account sang Special.',
+  farm: 'Chọn ghi chú ở ô bên phải để chuyển account sang Special. Account có nhãn PHỤ là Special phụ: vẫn ở Farm, chọn ghi chú hoặc bấm Special sẽ thành Special thật.',
   special: 'Account có ghi chú giống hệt nhau được gom thành một nhóm. Chọn ghi chú ở ô bên phải để gộp nhóm.',
   sold: 'Gom nhóm theo ghi chú giống tab Special. Bấm Hoàn tác bán để đưa account về Special.',
   banned: 'Mọi account có cờ ban (Farm, Special, Đã bán). Account bị ban không nằm trong Farm; bấm Bỏ ban để account farm quay lại Farm. Nhập danh sách ban hàng loạt ở tab Nhập và xuất.',
@@ -27,15 +27,21 @@ const uiBatch = (b: number) => {
   return `Batch ${b}` + (m.name ? ` ${m.name}` : '')
 }
 
-function RawCell({ raw, banned }: { raw: string; banned?: boolean }) {
+function RawCell({ raw, banned, minor }: { raw: string; banned?: boolean; minor?: boolean }) {
   const m = raw.match(/^([^|:;,\t ]+)([|:;,\t ].*)$/)
   const cell = (
     <span className="raw" title={raw}>
       {m ? <><b>{m[1]}</b><span className="pw">{m[2]}</span></> : <b>{raw}</b>}
     </span>
   )
-  if (!banned) return cell
-  return <span className="raw-wrap"><span className="ban-tag" title="Account đã bị ban (không nằm trong Farm)">BAN</span>{cell}</span>
+  if (!banned && !minor) return cell
+  return (
+    <span className="raw-wrap">
+      {banned && <span className="ban-tag" title="Account đã bị ban (không nằm trong Farm)">BAN</span>}
+      {minor && <span className="minor-tag" title="Special phụ: có đồ nhưng không ưu tiên, vẫn ở Farm">PHỤ</span>}
+      {cell}
+    </span>
+  )
 }
 
 function NoteSelect({ a, onPick }: { a: Account; onPick: (a: Account, value: string) => void }) {
@@ -73,7 +79,7 @@ type TrayBlock = NoteBlock | GroupBlock
 type Block = TrayBlock | HeadBlock
 
 export default function ListPage({ ctx }: { ctx: Ctx }) {
-  const { tab, goTab, sel, setSel, limit, setLimit, q, setQ, fb, setFb, fs, setFs, fbn, setFbn, fn, setFn, fe, setFe, visible, ordered, isNoteTab, farmLock, setFarmLock, commit, toast } = ctx
+  const { tab, goTab, sel, setSel, limit, setLimit, q, setQ, fb, setFb, fs, setFs, fbn, setFbn, fn, setFn, fe, setFe, fm, setFm, visible, ordered, isNoteTab, farmLock, setFarmLock, commit, toast } = ctx
   const isList = tab === 'list', isSold = tab === 'sold'
   const locked = tab === 'farm' && !!farmLock
   const isBan = tab === 'banned'
@@ -195,7 +201,7 @@ export default function ListPage({ ctx }: { ctx: Ctx }) {
   }
   const pickNote = (a: Account, value: string) => {
     if (value) applyTag([a.id], value)
-    else if (a.status !== 'farm') setNote([a.id], '')
+    else if (a.status !== 'farm' || a.minor) setNote([a.id], '') // Special phụ ở Farm: xoá ghi chú, vẫn giữ cờ
     else return
     if (!locked) toggle([a.id], false)
     commit()
@@ -296,6 +302,8 @@ export default function ListPage({ ctx }: { ctx: Ctx }) {
     tag: (t: string) => { const n = applyTag(selIds(), t); clear(); commit(); toast(`Đã gắn tag "${t}" cho ${n} account.`) },
     ban: () => { const n = setBanned(selIds(), true); clear(); commit(); toast(`Đã đánh dấu ${n} account bị ban (loại khỏi Farm).`) },
     unban: () => { const n = setBanned(selIds(), false); clear(); commit(); toast(`Đã bỏ đánh dấu ban ${n} account.`) },
+    minor: () => { const n = setMinor(selIds(), true); clear(); commit(); toast(`Đã đánh dấu ${n} account Special phụ (vẫn ở Farm).`) },
+    unminor: () => { const n = setMinor(selIds(), false); clear(); commit(); toast(`Đã bỏ Special phụ ${n} account.`) },
   }
 
   // Tạo ghi chú mới (nếu chưa có, không phân biệt hoa thường) rồi gắn luôn cho các account đã chọn
@@ -351,6 +359,7 @@ export default function ListPage({ ctx }: { ctx: Ctx }) {
   const rowActs = (a: Account) => <>
     <button className="btn sm ghost" title="Sửa nội dung account" onClick={() => doEdit(a)}>Sửa</button>
     {a.banned && <button className="btn sm ghost" title="Bỏ cờ bị ban (account farm sẽ quay lại Farm)" onClick={() => { setBanned([a.id], false); toggle([a.id], false); commit(); toast(`Đã bỏ ban ${a.user}.`) }}>Bỏ ban</button>}
+    {tab === 'farm' && a.minor && a.status === 'farm' && <button className="btn sm ghost" title="Bỏ cờ Special phụ (giữ ghi chú)" onClick={() => { setMinor([a.id], false); toggle([a.id], false); commit(); toast(`Đã bỏ Special phụ ${a.user}.`) }}>Bỏ phụ</button>}
     {!isBan && rowStatusActs(a)}
   </>
   const rowStatusActs = (a: Account) => {
@@ -395,7 +404,7 @@ export default function ListPage({ ctx }: { ctx: Ctx }) {
       bodyEls.push(<tr key={bl.key} className="tray"><td colSpan={cols}>{trayHead(bl)}</td></tr>)
       for (const { a, pos } of take) {
         bodyEls.push(
-          <tr key={a.id} className={'r s-' + a.status + (a.banned ? ' banned' : '')}>
+          <tr key={a.id} className={'r s-' + a.status + (a.banned ? ' banned' : '') + (a.minor && a.status === 'farm' ? ' minor' : '')}>
             <td className="c-cb"><label className="cb">
               <input type="checkbox" checked={sel.has(a.id)} aria-label={`Chọn ${a.user}`}
                 onClick={e => { shift.current = e.shiftKey }}
@@ -403,7 +412,7 @@ export default function ListPage({ ctx }: { ctx: Ctx }) {
             </label></td>
             <td className="c-n">{pos}</td>
             {isNoteTab && <td className="c-batch">Batch {a.batch}</td>}
-            <td><RawCell raw={a.raw} banned={a.banned} /></td>
+            <td><RawCell raw={a.raw} banned={a.banned} minor={a.minor && a.status === 'farm'} /></td>
             {showSt && <td className="c-st"><span className={'st s-' + a.status}><span className={'dot ' + a.status} />{STL[a.status]}</span></td>}
             <td className="c-note"><NoteSelect a={a} onPick={pickNote} /></td>
             {isSold && <><td>{a.sale}</td><td className="c-date">{fmtDate(a.soldAt)}</td></>}
@@ -415,6 +424,7 @@ export default function ListPage({ ctx }: { ctx: Ctx }) {
 
   const emptyView = () => {
     if (q.trim()) return <div className="empty"><h2>Không có account nào khớp</h2><p>Không thấy kết quả cho “{q.trim()}”. Xoá từ khoá để xem lại toàn bộ danh sách.</p><button className="btn solid" onClick={() => setQ('')}>Xoá tìm kiếm</button></div>
+    if (tab === 'farm' && fm) return <div className="empty"><h2>Không có account Special phụ</h2><p>Dán danh sách username ở tab Nhập và xuất, hoặc tick account Farm rồi bấm Special phụ.</p><button className="btn solid" onClick={() => { setFm(false); setLimit(PAGE) }}>Xem tất cả Farm</button></div>
     if (tab === 'special') return <div className="empty"><h2>Chưa có account Special</h2><p>Vào tab Farm, chọn ghi chú để chuyển account sang đây.</p><button className="btn solid" onClick={() => goTab('farm')}>Mở Farm</button></div>
     if (isBan && fbn !== 'all' && S.accounts.some(a => a.banned)) return <div className="empty"><h2>Không có account {STL[fbn]} nào bị ban</h2><p>Chọn trạng thái khác ở thanh lọc phía trên.</p><button className="btn solid" onClick={() => { setFbn('all'); setLimit(PAGE) }}>Xem tất cả</button></div>
     if (isBan) return <div className="empty"><h2>Chưa có account nào bị ban</h2><p>Dán danh sách username bị ban ở tab Nhập và xuất, hoặc tick account rồi bấm Đánh dấu ban.</p><button className="btn solid" onClick={() => goTab('tools')}>Mở Nhập và xuất</button></div>
@@ -434,7 +444,13 @@ export default function ListPage({ ctx }: { ctx: Ctx }) {
       {anyOk && <button className="btn" title="Đánh dấu bị ban: giữ trạng thái, ghi chú; loại khỏi Farm" onClick={bulk.ban}>Đánh dấu ban</button>}
       {anyBan && <button className="btn" onClick={bulk.unban}>Bỏ ban</button>}
     </>
-    if (tab === 'farm') return <>{star}{locked && farm}{ban}{del}</>
+    const anyMinor = ordered.some(a => sel.has(a.id) && a.minor && a.status === 'farm')
+    const anyPlain = ordered.some(a => sel.has(a.id) && !a.minor && a.status === 'farm')
+    const minor = <>
+      {anyPlain && <button className="btn" title="Đánh dấu Special phụ: vẫn ở Farm, chỉ gắn nhãn PHỤ" onClick={bulk.minor}>Special phụ</button>}
+      {anyMinor && <button className="btn" onClick={bulk.unminor}>Bỏ phụ</button>}
+    </>
+    if (tab === 'farm') return <>{star}{minor}{locked && farm}{ban}{del}</>
     if (tab === 'special') return <>{farm}{sellB}{ban}{del}</>
     if (tab === 'sold') return <>{un}{ban}{del}</>
     if (isBan) return <>{ban}{del}</>
@@ -461,6 +477,7 @@ export default function ListPage({ ctx }: { ctx: Ctx }) {
     const nBatch = new Set(visible.map(a => a.batch)).size
     const tiles: { k: string; n: number; l: string }[] = [{ k: tab, n: visible.length, l: TITLES[tab] }, { k: 'batch', n: nBatch, l: 'Batch' }]
     if (isNoteTab) tiles.push({ k: 'note', n: noteChips.length, l: 'Nhóm ghi chú' })
+    if (tab === 'farm' && !fm) { const nm = visible.filter(a => a.minor && a.status === 'farm').length; if (nm) tiles.push({ k: 'minor', n: nm, l: 'Special phụ' }) }
     if (tab === 'special') { const ne = eventChips.filter(([e]) => e !== '').length; if (ne) tiles.push({ k: 'event', n: ne, l: 'Event' }) }
     if (isBan) {
       const c: Record<Status, number> = { farm: 0, special: 0, sold: 0 }
@@ -500,6 +517,17 @@ export default function ListPage({ ctx }: { ctx: Ctx }) {
                     {d ? <span className={'dot ' + d} /> : null}{l} ({c[v]})
                   </button>
                 ))}
+              </div>
+            )
+          })()}
+          {tab === 'farm' && (() => {
+            // số account Special phụ đang ở Farm (theo batch đang lọc)
+            const nm = S.accounts.reduce((t, a) => t + (isFarm(a) && a.minor && (fb.size === 0 || fb.has(a.batch)) ? 1 : 0), 0)
+            if (!nm && !fm) return null
+            return (
+              <div className="seg" role="group" aria-label="Lọc Special phụ trong Farm">
+                <button className={!fm ? 'on' : ''} aria-pressed={!fm} onClick={() => { setFm(false); setLimit(PAGE) }}>Tất cả</button>
+                <button className={fm ? 'on' : ''} aria-pressed={fm} onClick={() => { setFm(true); setLimit(PAGE) }}>Special phụ ({nm})</button>
               </div>
             )
           })()}

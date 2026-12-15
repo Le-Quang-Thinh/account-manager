@@ -17,6 +17,7 @@ export interface Account {
   prev: Status
   addedAt: number
   banned?: boolean // cờ bị ban: giữ nguyên trạng thái / ghi chú / thông tin bán, nhưng bị loại khỏi Farm (như Special)
+  minor?: boolean // Special phụ: account Farm có đồ nhưng không ưu tiên, VẪN ở Farm (ghi chú nằm ở note). Thành Special thật thì bỏ cờ
 }
 
 export interface Settings {
@@ -59,6 +60,8 @@ export interface Ctx {
   setFn: (s: Set<string>) => void
   fe: string | null // lọc theo event (tab Special / Đã bán); null = tất cả, '' = không event
   setFe: (e: string | null) => void
+  fm: boolean // tab Farm: chỉ hiện account Special phụ
+  setFm: (on: boolean) => void
   visible: Account[]
   ordered: Account[]
   isNoteTab: boolean

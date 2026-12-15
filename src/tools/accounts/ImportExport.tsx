@@ -3,7 +3,7 @@ import type { ChangeEvent, ClipboardEvent, ReactNode } from 'react'
 import {
   S, save, fresh, normalize, replaceS, isFileStorage, importLines, bulkSpecial, bulkSell, logToSpecial, addTags, removeTag,
   chunkByBatch, chunkByNote, rawText, toCSV, noteOrder, batchIds, batchLabel, deleteBatches, mergeBatches, toggleHiddenTag,
-  batchFiles, noteFiles, addEvent, removeEvent, isFarm, setBannedList, bannedAccounts, STL,
+  batchFiles, noteFiles, addEvent, removeEvent, isFarm, setBannedList, bannedAccounts, setMinorList, minorAccounts, STL,
 } from './store'
 import { stamp, download, copyText } from '../../shared/lib/browser'
 import { makeZip } from '../../shared/lib/zip'
@@ -30,6 +30,25 @@ export default function ImportExport({ ctx, onRestored }: { ctx: Ctx; onRestored
   const [mrgDedupe, setMrgDedupe] = useState(true) // lọc trùng tài khoản khi gộp
   const [mrgName, setMrgName] = useState('') // tên batch mới khi gộp vào batch mới
   const [ban, setBan] = useState('') // danh sách username bị ban cần đánh dấu / bỏ đánh dấu
+  const [minor, setMinorIn] = useState('') // danh sách username Special phụ (vẫn ở Farm) cần đánh dấu / bỏ đánh dấu
+
+  // Chỉ bật/tắt cờ Special phụ (+ ghi chú sau #). Account vẫn ở Farm.
+  const doMinor = (on: boolean) => {
+    if (!minor.trim()) { toast('Chưa dán danh sách username.'); return }
+    const r = setMinorList(minor, on)
+    commit()
+    let msg = on ? `Đã đánh dấu ${r.n} account Special phụ (vẫn ở Farm).` : `Đã bỏ Special phụ ${r.n} account.`
+    if (r.same) msg += on ? ` ${r.same} account đã là Special phụ từ trước.` : ` ${r.same} account vốn không phải Special phụ.`
+    if (r.miss.length) msg += ` Giữ lại ${r.miss.length} dòng trong ô (` + (r.notFarm ? `${r.notFarm} không phải Farm, ` : '') + `${r.miss.length - r.notFarm} không tìm thấy).`
+    setMinorIn(r.miss.join('\n'))
+    toast(msg)
+  }
+  const minors = minorAccounts()
+  const copyMinor = () => {
+    if (!minors.length) { toast('Chưa có account Special phụ nào.'); return }
+    copyText(minors.map(a => a.user).join('\n')).then(() => toast(`Đã copy ${minors.length} username Special phụ.`))
+      .catch(() => toast('Không copy tự động được.'))
+  }
 
   // Chỉ bật/tắt cờ ban; trạng thái Special / Đã bán / ghi chú giữ nguyên. Account farm bị ban sẽ rời khỏi Farm.
   const doBan = (on: boolean) => {
@@ -258,6 +277,18 @@ export default function ImportExport({ ctx, onRestored }: { ctx: Ctx; onRestored
           )}
           <textarea className="ta" style={{ minHeight: 110 }} value={sp} onChange={e => setSp(e.target.value)} onPaste={pasteLog} placeholder={'account5:pass5 # skin hiếm\naccount9 # rank cao\n(hoặc dán log từ Google Sheet)'} aria-label="Danh sách special" />
           <div className="row"><button className="btn star" onClick={doBulk}>Chuyển sang Special</button></div>
+        </section>
+        <section className="sec"><h2>Special phụ (vẫn ở Farm)</h2>
+          <p>Dùng cho account có đồ nhưng <b>không ưu tiên</b>: dán danh sách, mỗi dòng <code>username</code>, <code>username:password</code> hoặc <code>username # ghi chú</code>. Account chỉ được gắn nhãn <span className="minor-tag">PHỤ</span> và ghi chú, <b>vẫn nằm ở Farm</b> (vẫn tính số Farm, vẫn có trong file xuất Farm, bấm Xác nhận ở Danh sách không bị loại).</p>
+          <p>Chỉ account đang ở Farm mới đánh dấu được; dòng không tìm thấy hoặc không phải Farm được giữ lại trong ô. Khi chuyển account này sang Special thật, nhãn PHỤ tự bỏ: có ghi chú mới thì lấy ghi chú mới, không có thì giữ ghi chú cũ. Ở tab Farm có nút lọc <b>Special phụ</b>.</p>
+          <textarea className="ta" style={{ minHeight: 110 }} value={minor} onChange={e => setMinorIn(e.target.value)} placeholder={'username1 # pikachu\nusername2:pass2\nusername3'} aria-label="Danh sách username Special phụ" />
+          <div className="row">
+            <button className="btn star" onClick={() => doMinor(true)}>Đánh dấu Special phụ</button>
+            <button className="btn" onClick={() => doMinor(false)}>Bỏ Special phụ</button>
+            <span className="sp" />
+            <span className="hint">{minors.length ? <>Đang có <b>{minors.length}</b> account Special phụ trong Farm.</> : 'Chưa có account Special phụ nào.'}</span>
+            <button className="btn" onClick={copyMinor} disabled={!minors.length}>Copy username</button>
+          </div>
         </section>
         <section className="sec"><h2>Bán hàng loạt (Special → Đã bán)</h2>
           <p>Dán danh sách account cần bán, mỗi dòng một account (có thể kèm <code>:password</code> hoặc <code># ghi chú riêng</code>). Chỉ account đang ở <b>Special</b> mới được chuyển sang <b>Đã bán</b>. Dòng không tìm thấy, đang Farm, hoặc đã bán rồi sẽ được giữ lại trong ô để bạn kiểm tra.</p>
