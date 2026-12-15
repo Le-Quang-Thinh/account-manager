@@ -5,7 +5,7 @@ import ImportExport from './ImportExport'
 import BatchSidebar from './BatchSidebar'
 import { SubTabs } from '../../shared/components/Layout'
 import type { SubTabItem } from '../../shared/components/Layout'
-import type { Account, BatchFilter, Ctx, StatusFilter, Tab } from './types'
+import type { Account, BatchFilter, Ctx, SpecialBanFilter, StatusFilter, Tab } from './types'
 
 export default function AccountsTool({ toast }: { toast: (m: string) => void }) {
   const [, bump] = useReducer((x: number) => x + 1, 0)
@@ -27,6 +27,7 @@ export default function AccountsTool({ toast }: { toast: (m: string) => void }) 
   const clearBatch = () => { setChecked(new Set()); setViewB(null); setLimit(PAGE) }
   const [fs, setFs] = useState<StatusFilter>('all') // lọc trạng thái (tab Danh sách)
   const [fbn, setFbn] = useState<StatusFilter>('all') // lọc trạng thái (tab Bị ban)
+  const [fsp, setFsp] = useState<SpecialBanFilter>('all') // lọc cờ ban (tab Special): tất cả / chưa ban / bị ban
   const [fn, setFn] = useState<Set<string>>(() => new Set()) // lọc ghi chú (tab Special / Đã bán), rỗng = tất cả
   const [fe, setFe] = useState<string | null>(null) // lọc event (tab Special / Đã bán); null = tất cả
   const [fm, setFm] = useState(false) // tab Farm: chỉ hiện account Special phụ
@@ -56,6 +57,7 @@ export default function AccountsTool({ toast }: { toast: (m: string) => void }) 
     inScope(a) && (fb.size === 0 || fb.has(a.batch)) &&
     (!isNoteTab || fn.size === 0 || fn.has((a.note || '').trim())) &&
     (!isNoteTab || fe === null || (a.event || '') === fe) &&
+    (tab !== 'special' || fsp === 'all' || (fsp === 'ban' ? !!a.banned : !a.banned)) &&
     (tab !== 'farm' || !fm || (!!a.minor && a.status === 'farm')) &&
     (!s || a.raw.toLowerCase().includes(s) || (a.note || '').toLowerCase().includes(s)))
     .sort((x, y) => x.batch - y.batch)
@@ -69,9 +71,9 @@ export default function AccountsTool({ toast }: { toast: (m: string) => void }) 
     sel.forEach(id => { if (visIds.has(id)) n.add(id); else changed = true })
     return changed ? n : sel
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sel, tab, q, checked, viewB, fs, fbn, fn, fe, fm, S.accounts.length, visible.length])
+  }, [sel, tab, q, checked, viewB, fs, fbn, fsp, fn, fe, fm, S.accounts.length, visible.length])
 
-  const goTab = (t: Tab) => { if (t === 'farm' && tab !== 'farm') setFarmLock(snapFarm()); setTab(t); setLimit(PAGE); setSel(new Set()); setQ(''); setFn(new Set()); setFe(null); setFbn('all'); setFm(false); window.scrollTo(0, 0) }
+  const goTab = (t: Tab) => { if (t === 'farm' && tab !== 'farm') setFarmLock(snapFarm()); setTab(t); setLimit(PAGE); setSel(new Set()); setQ(''); setFn(new Set()); setFe(null); setFbn('all'); setFsp('all'); setFm(false); window.scrollTo(0, 0) }
 
   const counts = { list: 0, farm: 0, special: 0, sold: 0, banned: 0 }
   const perBatch = new Map<number, number>() // số account từng batch trong phạm vi tab hiện tại (một lượt duyệt)
@@ -85,7 +87,7 @@ export default function AccountsTool({ toast }: { toast: (m: string) => void }) 
   const batchCount = (b: number) => perBatch.get(b) || 0
 
   const ctx: Ctx = {
-    tab, goTab, sel: effSel, setSel, limit, setLimit, q, setQ, fb, setFb, fs, setFs, fbn, setFbn, fn, setFn, fe, setFe, fm, setFm,
+    tab, goTab, sel: effSel, setSel, limit, setLimit, q, setQ, fb, setFb, fs, setFs, fbn, setFbn, fsp, setFsp, fn, setFn, fe, setFe, fm, setFm,
     visible, ordered, isNoteTab, farmLock, setFarmLock, commit, toast,
   }
 

@@ -12,7 +12,7 @@ import { makeZip } from '../../shared/lib/zip'
 import { Icon } from '../../shared/components/Icon'
 import FloatTags from './FloatTags'
 import AddPanel from './AddPanel'
-import type { Account, Ctx, Status, StatusFilter } from './types'
+import type { Account, Ctx, SpecialBanFilter, Status, StatusFilter } from './types'
 
 const TITLES: Record<string, string> = { list: 'Danh sách', farm: 'Farm', special: 'Special', sold: 'Đã bán', banned: 'Bị ban' }
 const HINTS: Record<string, string> = {
@@ -79,7 +79,7 @@ type TrayBlock = NoteBlock | GroupBlock
 type Block = TrayBlock | HeadBlock
 
 export default function ListPage({ ctx }: { ctx: Ctx }) {
-  const { tab, goTab, sel, setSel, limit, setLimit, q, setQ, fb, setFb, fs, setFs, fbn, setFbn, fn, setFn, fe, setFe, fm, setFm, visible, ordered, isNoteTab, farmLock, setFarmLock, commit, toast } = ctx
+  const { tab, goTab, sel, setSel, limit, setLimit, q, setQ, fb, setFb, fs, setFs, fbn, setFbn, fsp, setFsp, fn, setFn, fe, setFe, fm, setFm, visible, ordered, isNoteTab, farmLock, setFarmLock, commit, toast } = ctx
   const isList = tab === 'list', isSold = tab === 'sold'
   const locked = tab === 'farm' && !!farmLock
   const isBan = tab === 'banned'
@@ -228,6 +228,7 @@ export default function ListPage({ ctx }: { ctx: Ctx }) {
       if (fn.size && !fn.has((a.note || '').trim())) return false
       if (fe !== null && (a.event || '') !== fe) return false
     }
+    if (kind === 'special' && fsp !== 'all' && (fsp === 'ban' ? !a.banned : !!a.banned)) return false
     return fb.size === 0 || fb.has(a.batch)
   })
   const exportAct = (act: string) => {
@@ -425,6 +426,7 @@ export default function ListPage({ ctx }: { ctx: Ctx }) {
   const emptyView = () => {
     if (q.trim()) return <div className="empty"><h2>Không có account nào khớp</h2><p>Không thấy kết quả cho “{q.trim()}”. Xoá từ khoá để xem lại toàn bộ danh sách.</p><button className="btn solid" onClick={() => setQ('')}>Xoá tìm kiếm</button></div>
     if (tab === 'farm' && fm) return <div className="empty"><h2>Không có account Special phụ</h2><p>Dán danh sách username ở tab Nhập và xuất, hoặc tick account Farm rồi bấm Special phụ.</p><button className="btn solid" onClick={() => { setFm(false); setLimit(PAGE) }}>Xem tất cả Farm</button></div>
+    if (tab === 'special' && fsp !== 'all' && S.accounts.some(a => a.status === 'special')) return <div className="empty"><h2>Không có account Special {fsp === 'ban' ? 'bị ban' : 'chưa ban'}</h2><p>Chọn mục khác ở thanh lọc phía trên.</p><button className="btn solid" onClick={() => { setFsp('all'); setLimit(PAGE) }}>Xem tất cả</button></div>
     if (tab === 'special') return <div className="empty"><h2>Chưa có account Special</h2><p>Vào tab Farm, chọn ghi chú để chuyển account sang đây.</p><button className="btn solid" onClick={() => goTab('farm')}>Mở Farm</button></div>
     if (isBan && fbn !== 'all' && S.accounts.some(a => a.banned)) return <div className="empty"><h2>Không có account {STL[fbn]} nào bị ban</h2><p>Chọn trạng thái khác ở thanh lọc phía trên.</p><button className="btn solid" onClick={() => { setFbn('all'); setLimit(PAGE) }}>Xem tất cả</button></div>
     if (isBan) return <div className="empty"><h2>Chưa có account nào bị ban</h2><p>Dán danh sách username bị ban ở tab Nhập và xuất, hoặc tick account rồi bấm Đánh dấu ban.</p><button className="btn solid" onClick={() => goTab('tools')}>Mở Nhập và xuất</button></div>
@@ -514,6 +516,26 @@ export default function ListPage({ ctx }: { ctx: Ctx }) {
               <div className="seg" role="group" aria-label="Lọc account bị ban theo trạng thái">
                 {([['all', 'Tất cả', ''], ['farm', 'Farm', 'farm'], ['special', 'Special', 'special'], ['sold', 'Đã bán', 'sold']] as [StatusFilter, string, string][]).map(([v, l, d]) => (
                   <button key={v} className={fbn === v ? 'on' : ''} aria-pressed={fbn === v} onClick={() => { setFbn(v); setLimit(PAGE) }}>
+                    {d ? <span className={'dot ' + d} /> : null}{l} ({c[v]})
+                  </button>
+                ))}
+              </div>
+            )
+          })()}
+          {tab === 'special' && (() => {
+            // số account Special theo cờ ban (trong phạm vi batch + event + ghi chú đang lọc)
+            const inFilter = (a: Account) => a.status === 'special'
+              && (fb.size === 0 || fb.has(a.batch))
+              && (fe === null || (a.event || '') === fe)
+              && (fn.size === 0 || fn.has((a.note || '').trim()))
+            let all = 0, ban = 0
+            for (const a of S.accounts) if (inFilter(a)) { all++; if (a.banned) ban++ }
+            if (!ban && fsp === 'all') return null // không có account bị ban thì khỏi hiện thanh lọc
+            const c: Record<SpecialBanFilter, number> = { all, special: all - ban, ban }
+            return (
+              <div className="seg" role="group" aria-label="Lọc Special theo cờ ban">
+                {([['all', 'Tất cả', ''], ['special', 'Chưa ban', 'special'], ['ban', 'Bị ban', 'banned']] as [SpecialBanFilter, string, string][]).map(([v, l, d]) => (
+                  <button key={v} className={fsp === v ? 'on' : ''} aria-pressed={fsp === v} onClick={() => { setFsp(v); setLimit(PAGE) }}>
                     {d ? <span className={'dot ' + d} /> : null}{l} ({c[v]})
                   </button>
                 ))}
