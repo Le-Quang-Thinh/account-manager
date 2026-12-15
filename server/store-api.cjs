@@ -19,22 +19,29 @@ const MAX_BYTES = 64 * 1024 * 1024
 
 const lockUser = (c, userId) => c.query('SELECT pg_advisory_xact_lock($1)', [userId]) // tuần tự hoá ghi của cùng 1 user
 
+// Cột banned (cờ account bị ban) thêm sau: tự bổ sung lần đầu để không phải chạy lại schema.sql thủ công
+const ACCOUNTS_COLS_DDL = 'ALTER TABLE accounts ADD COLUMN IF NOT EXISTS banned boolean NOT NULL DEFAULT false'
+let accountsColsReady
+const ensureAccountsCols = () => accountsColsReady ??= query(ACCOUNTS_COLS_DDL).catch(e => { accountsColsReady = undefined; throw e })
+
 async function writeStore(userId, j) {
   const { accounts, ...rest } = j
+  await ensureAccountsCols()
   await tx(async c => {
     await lockUser(c, userId)
     // Chỉ ghi phần thay đổi (upsert, bỏ qua dòng giống hệt) rồi xoá dòng không còn: tránh xoá và ghi lại toàn bộ mỗi lần lưu
     const json = JSON.stringify(accounts)
-    await c.query(`INSERT INTO accounts (user_id, id, raw, acc_user, batch, status, in_list, note, event, sale, sold_at, prev, added_at)
+    await c.query(`INSERT INTO accounts (user_id, id, raw, acc_user, batch, status, in_list, note, event, sale, sold_at, prev, added_at, banned)
       SELECT $1, a.id, COALESCE(a.raw, ''), COALESCE(a."user", ''), COALESCE(a.batch, 0), COALESCE(NULLIF(a.status, ''), 'farm'),
-        COALESCE(a."inList", true), COALESCE(a.note, ''), COALESCE(a.event, ''), COALESCE(a.sale, ''), a."soldAt", COALESCE(NULLIF(a.prev, ''), 'special'), COALESCE(a."addedAt", 0)
+        COALESCE(a."inList", true), COALESCE(a.note, ''), COALESCE(a.event, ''), COALESCE(a.sale, ''), a."soldAt", COALESCE(NULLIF(a.prev, ''), 'special'), COALESCE(a."addedAt", 0),
+        COALESCE(a.banned, false)
       FROM jsonb_to_recordset($2::jsonb) AS a(id bigint, raw text, "user" text, batch int, status text, "inList" boolean,
-        note text, event text, sale text, "soldAt" bigint, prev text, "addedAt" bigint)
+        note text, event text, sale text, "soldAt" bigint, prev text, "addedAt" bigint, banned boolean)
       ON CONFLICT (user_id, id) DO UPDATE SET raw = EXCLUDED.raw, acc_user = EXCLUDED.acc_user, batch = EXCLUDED.batch,
         status = EXCLUDED.status, in_list = EXCLUDED.in_list, note = EXCLUDED.note, event = EXCLUDED.event, sale = EXCLUDED.sale,
-        sold_at = EXCLUDED.sold_at, prev = EXCLUDED.prev, added_at = EXCLUDED.added_at
-      WHERE (accounts.raw, accounts.acc_user, accounts.batch, accounts.status, accounts.in_list, accounts.note, accounts.event, accounts.sale, accounts.sold_at, accounts.prev, accounts.added_at)
-        IS DISTINCT FROM (EXCLUDED.raw, EXCLUDED.acc_user, EXCLUDED.batch, EXCLUDED.status, EXCLUDED.in_list, EXCLUDED.note, EXCLUDED.event, EXCLUDED.sale, EXCLUDED.sold_at, EXCLUDED.prev, EXCLUDED.added_at)`, [userId, json])
+        sold_at = EXCLUDED.sold_at, prev = EXCLUDED.prev, added_at = EXCLUDED.added_at, banned = EXCLUDED.banned
+      WHERE (accounts.raw, accounts.acc_user, accounts.batch, accounts.status, accounts.in_list, accounts.note, accounts.event, accounts.sale, accounts.sold_at, accounts.prev, accounts.added_at, accounts.banned)
+        IS DISTINCT FROM (EXCLUDED.raw, EXCLUDED.acc_user, EXCLUDED.batch, EXCLUDED.status, EXCLUDED.in_list, EXCLUDED.note, EXCLUDED.event, EXCLUDED.sale, EXCLUDED.sold_at, EXCLUDED.prev, EXCLUDED.added_at, EXCLUDED.banned)`, [userId, json])
     await c.query(`DELETE FROM accounts a WHERE a.user_id = $1
       AND NOT EXISTS (SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS x(id bigint) WHERE x.id = a.id)`, [userId, json])
     await c.query(`INSERT INTO user_meta (user_id, value) VALUES ($1, $2)
@@ -43,15 +50,17 @@ async function writeStore(userId, j) {
 }
 
 async function readStore(userId) {
+  await ensureAccountsCols()
   const [row, list] = await Promise.all([
     one('SELECT value FROM user_meta WHERE user_id = $1', [userId]),
-    rows(`SELECT id, raw, acc_user, batch, status, in_list, note, event, sale, sold_at, prev, added_at
+    rows(`SELECT id, raw, acc_user, batch, status, in_list, note, event, sale, sold_at, prev, added_at, banned
       FROM accounts WHERE user_id = $1 ORDER BY id`, [userId]),
   ])
   if (!row) return null
   const accounts = list.map(r => ({
     id: r.id, raw: r.raw, user: r.acc_user, batch: r.batch, status: r.status, inList: r.in_list,
     note: r.note, event: r.event, sale: r.sale, soldAt: r.sold_at, prev: r.prev, addedAt: r.added_at,
+    ...(r.banned ? { banned: true } : {}),
   }))
   return { ...JSON.parse(row.value), accounts }
 }
@@ -281,4 +290,4 @@ async function api(req, res) {
   }
 }
 
-module.exports = { api, readStore, writeStore, readGreenraid, writeGreenraid, addGreenraidBatch }
+module.exports = { api, readStore, writeStore, ensureAccountsCols, readGreenraid, writeGreenraid, addGreenraidBatch }

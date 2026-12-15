@@ -3,9 +3,9 @@ import type { ChangeEvent, ClipboardEvent, ReactNode } from 'react'
 import {
   S, save, fresh, normalize, replaceS, isFileStorage, importLines, bulkSpecial, bulkSell, logToSpecial, addTags, removeTag,
   chunkByBatch, chunkByNote, rawText, toCSV, noteOrder, batchIds, batchLabel, deleteBatches, mergeBatches, toggleHiddenTag,
-  batchFiles, noteFiles, addEvent, removeEvent,
+  batchFiles, noteFiles, addEvent, removeEvent, isFarm, setBannedList, bannedAccounts, STL,
 } from './store'
-import { stamp, download } from '../../shared/lib/browser'
+import { stamp, download, copyText } from '../../shared/lib/browser'
 import { makeZip } from '../../shared/lib/zip'
 import { fsSupported, pickDir, writeFiles } from '../../shared/lib/fs'
 import type { Account, Ctx } from './types'
@@ -29,6 +29,27 @@ export default function ImportExport({ ctx, onRestored }: { ctx: Ctx; onRestored
   const [mrgTarget, setMrgTarget] = useState(0) // batch đích khi gộp (0 = tạo batch mới)
   const [mrgDedupe, setMrgDedupe] = useState(true) // lọc trùng tài khoản khi gộp
   const [mrgName, setMrgName] = useState('') // tên batch mới khi gộp vào batch mới
+  const [ban, setBan] = useState('') // danh sách username bị ban cần đánh dấu / bỏ đánh dấu
+
+  // Chỉ bật/tắt cờ ban; trạng thái Special / Đã bán / ghi chú giữ nguyên. Account farm bị ban sẽ rời khỏi Farm.
+  const doBan = (on: boolean) => {
+    if (!ban.trim()) { toast('Chưa dán danh sách username.'); return }
+    const r = setBannedList(ban, on)
+    commit()
+    let msg = on ? `Đã đánh dấu ${r.n} account bị ban (loại khỏi Farm).` : `Đã bỏ đánh dấu ban ${r.n} account.`
+    if (r.same) msg += on ? ` ${r.same} account đã bị ban từ trước.` : ` ${r.same} account vốn không bị ban.`
+    if (r.miss.length) msg += ` Không tìm thấy ${r.miss.length} dòng (để lại trong ô).`
+    setBan(r.miss.join('\n'))
+    toast(msg)
+  }
+  const banned = bannedAccounts()
+  const banBy = { farm: 0, special: 0, sold: 0 }
+  for (const a of banned) banBy[a.status]++
+  const copyBanned = () => {
+    if (!banned.length) { toast('Chưa có account nào bị ban.'); return }
+    copyText(banned.map(a => a.user).join('\n')).then(() => toast(`Đã copy ${banned.length} username bị ban.`))
+      .catch(() => toast('Không copy tự động được.'))
+  }
 
   const doImport = () => {
     const r = importLines(imp, impName)
@@ -158,7 +179,7 @@ export default function ImportExport({ ctx, onRestored }: { ctx: Ctx; onRestored
     }
   }
 
-  const all = (kind: string): Account[] => S.accounts.filter(a => kind === 'list' ? a.inList !== false : a.status === kind)
+  const all = (kind: string): Account[] => S.accounts.filter(a => kind === 'list' ? a.inList !== false : kind === 'farm' ? isFarm(a) : a.status === kind)
   const C = () => S.settings.chunk
   type Exp = [string, BlobPart, Account[], string?]
   const ex: Record<string, () => Exp> = {
@@ -330,6 +351,23 @@ export default function ImportExport({ ctx, onRestored }: { ctx: Ctx; onRestored
             }) : <span className="none">Chưa có tag nào.</span>}
           </div>
           {S.hiddenTags.length > 0 && <p className="hint">Đang ẩn {S.hiddenTags.length} lựa chọn: không hiện trong ô chọn và nút gắn tag, nhưng vẫn có trong bộ lọc ghi chú và sắp xếp ở tab Special / Đã bán. Account đã gắn giữ nguyên ghi chú.</p>}
+        </section>
+        <section className="sec"><h2>Account bị ban</h2>
+          <p>Dán danh sách username đã bị ban, mỗi dòng một account (có thể kèm <code>:password</code> hoặc <code># ghi chú</code>, chỉ lấy tên tài khoản). Tool chỉ gắn <b>cờ ban</b>: account vẫn giữ nguyên Special, Đã bán, ghi chú, event, thông tin bán. Account bị ban sẽ bị <b>loại khỏi Farm</b> giống như Special (không hiện ở tab Farm, không tính vào số Farm của batch, không có trong file xuất Farm; bấm Xác nhận ở tab Danh sách sẽ loại luôn khỏi Danh sách).</p>
+          <p>Ở các tab, account bị ban có nhãn <span className="ban-tag">BAN</span>; xem và bỏ ban tất cả ở tab <b>Bị ban</b> trên đầu. Dòng không tìm thấy được giữ lại trong ô để kiểm tra.</p>
+          <textarea className="ta" style={{ minHeight: 110 }} value={ban} onChange={e => setBan(e.target.value)} placeholder={'username1\nusername2:pass2\nusername3 # ghi chú'} aria-label="Danh sách username bị ban" />
+          <div className="row">
+            <button className="btn danger" onClick={() => doBan(true)}>Đánh dấu bị ban</button>
+            <button className="btn" onClick={() => doBan(false)}>Bỏ đánh dấu ban</button>
+            <span className="sp" />
+            <span className="hint">
+              {banned.length
+                ? <>Đang có <b>{banned.length}</b> account bị ban: {(['farm', 'special', 'sold'] as const).filter(k => banBy[k]).map(k => `${banBy[k]} ${STL[k]}`).join(', ')}</>
+                : 'Chưa có account nào bị ban.'}
+            </span>
+            <button className="btn" onClick={copyBanned} disabled={!banned.length}>Copy username bị ban</button>
+            <button className="btn" onClick={() => goTab('banned')} disabled={!banned.length}>Mở tab Bị ban</button>
+          </div>
         </section>
         <section className="sec"><h2>Cài đặt</h2>
           <div className="row">

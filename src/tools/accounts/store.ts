@@ -1,4 +1,4 @@
-import type { Account, BatchMeta, Settings, Status, Store } from './types'
+import type { Account, BatchMeta, Settings, Status, StatusFilter, Store } from './types'
 import type { ZipFile } from '../../shared/lib/zip'
 import type { OutFile } from '../../shared/lib/fs'
 
@@ -165,7 +165,12 @@ export function removeEvent(name: string) {
 
 export const NL = () => S.settings.crlf ? '\r\n' : '\n'
 export const parseUser = (r: string) => (r.trim().split(/[|:;,\t ]+/)[0]) || r
-export const byStatus = (s: Status) => S.accounts.filter(a => a.status === s)
+// Farm thực sự = trạng thái farm và KHÔNG bị ban (account bị ban bị loại khỏi Farm giống như Special)
+export const isFarm = (a: Account) => a.status === 'farm' && !a.banned
+// Khớp bộ lọc trạng thái ở tab Danh sách ('farm' = farm chưa bị ban)
+export const matchStatus = (a: Account, fs: StatusFilter) =>
+  fs === 'all' ? true : fs === 'farm' ? isFarm(a) : a.status === fs
+export const byStatus = (s: Status) => S.accounts.filter(a => s === 'farm' ? isFarm(a) : a.status === s)
 export const inListAccounts = () => S.accounts.filter(a => a.inList !== false)
 export function batchIds() {
   const set = new Set(S.accounts.map(a => a.batch))
@@ -197,7 +202,7 @@ export function importLines(text: string, name?: string): { add: number; dup: nu
   return { add: items.length, dup, batch: b }
 }
 // Số account Farm đang nằm trong Danh sách của từng batch (để biết batch nào bị lẻ)
-export function farmCount(b: number) { return S.accounts.filter(a => a.batch === b && a.inList !== false && a.status === 'farm').length }
+export function farmCount(b: number) { return S.accounts.filter(a => a.batch === b && a.inList !== false && isFarm(a)).length }
 // Thêm account vào batch có sẵn (b = 0 hoặc batch không tồn tại thì tạo batch mới). Trùng tên ở mọi batch thì bỏ qua.
 // Dòng trùng với account Farm đang ở batch khác thì chuyển account đó sang batch này (không tạo bản sao).
 // pos: 'end' (mặc định) xếp account mới ở cuối batch, 'start' xếp ở đầu batch (thứ tự trong batch = thứ tự trong S.accounts).
@@ -213,7 +218,7 @@ export function addToBatch(text: string, b: number, pos: 'start' | 'end' = 'end'
     const u = parseUser(line), k = u.toLowerCase()
     if (seen.has(k)) {
       const ex = byUser.get(k)
-      if (ex && ex.batch !== b && ex.status === 'farm' && ex.inList !== false) { ex.batch = b; byUser.delete(k); fresh.push(ex); moved++ } else dup++
+      if (ex && ex.batch !== b && isFarm(ex) && ex.inList !== false) { ex.batch = b; byUser.delete(k); fresh.push(ex); moved++ } else dup++
       continue
     }
     seen.add(k)
@@ -440,18 +445,54 @@ function unknownBatch() {
   S.batchMeta[nb] = { at: Date.now(), name: UNKNOWN_BATCH }
   return nb
 }
-// XÁC NHẬN: loại Special và Đã bán khỏi tab Danh sách, chỉ để lại Farm.
-// Dữ liệu không mất: Special/Đã bán vẫn còn nguyên ở tab riêng của chúng.
-export const inListFarm = () => S.accounts.filter(a => a.inList !== false && a.status === 'farm')
+// Đánh dấu / bỏ đánh dấu bị ban theo danh sách username (mỗi dòng một account, chấp nhận "user:pass # ghi chú").
+// Chỉ bật/tắt cờ banned: trạng thái, ghi chú, event, thông tin bán giữ nguyên.
+// n: số account đổi cờ; same: đã ở đúng trạng thái sẵn; miss: các dòng không tìm thấy (trả lại để giữ trong ô).
+export function setBannedList(text: string, on: boolean) {
+  const idx = new Map<string, Account>()
+  for (const a of S.accounts) idx.set(a.user.toLowerCase(), a)
+  let n = 0, same = 0
+  const miss: string[] = [], seen = new Set<string>()
+  for (let line of text.split(/\r?\n/)) {
+    line = line.trim()
+    if (!line) continue
+    const p = line.indexOf('#')
+    const u = parseUser((p >= 0 ? line.slice(0, p) : line).trim()), k = u.toLowerCase()
+    if (!u || seen.has(k)) continue
+    seen.add(k)
+    const a = idx.get(k)
+    if (!a) { miss.push(line); continue }
+    if (!!a.banned === on) { same++; continue }
+    if (on) a.banned = true; else delete a.banned
+    n++
+  }
+  return { n, same, miss }
+}
+export function setBanned(ids: number[], on: boolean) {
+  const set = new Set(ids)
+  let n = 0
+  for (const a of S.accounts) {
+    if (!set.has(a.id) || !!a.banned === on) continue
+    if (on) a.banned = true; else delete a.banned
+    n++
+  }
+  return n
+}
+export const bannedAccounts = () => S.accounts.filter(a => a.banned)
+
+// XÁC NHẬN: loại Special, Đã bán và account bị ban khỏi tab Danh sách, chỉ để lại Farm.
+// Dữ liệu không mất: Special/Đã bán vẫn còn nguyên ở tab riêng của chúng, cờ ban vẫn giữ.
+export const inListFarm = () => S.accounts.filter(a => a.inList !== false && isFarm(a))
 export function confirmList() {
-  let special = 0, sold = 0, kept = 0
+  let special = 0, sold = 0, banned = 0, kept = 0
   for (const a of S.accounts) {
     if (a.inList === false) continue
     if (a.status === 'special') { a.inList = false; special++ }
     else if (a.status === 'sold') { a.inList = false; sold++ }
+    else if (a.banned) { a.inList = false; banned++ }
     else kept++
   }
-  return { special, sold, kept }
+  return { special, sold, banned, kept }
 }
 // Chia file theo từng batch, mỗi file `size` dòng (file cuối của batch có thể ít hơn)
 export function chunkByBatch(list: Account[], size: number, kind: string) {
@@ -533,8 +574,8 @@ export function fmtDate(t: number | null) {
   return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 export function toCSV(list: Account[]) {
-  const head = ['STT', 'Batch', 'Tài khoản (nguyên dòng)', 'Trạng thái', 'Event', 'Ghi chú / Special', 'Thông tin bán', 'Ngày bán']
-  const rows = list.map((a, i) => [i + 1, batchLabel(a.batch), a.raw, STL[a.status], a.event || '', a.note, a.sale, fmtDate(a.soldAt)])
+  const head = ['STT', 'Batch', 'Tài khoản (nguyên dòng)', 'Trạng thái', 'Bị ban', 'Event', 'Ghi chú / Special', 'Thông tin bán', 'Ngày bán']
+  const rows = list.map((a, i) => [i + 1, batchLabel(a.batch), a.raw, STL[a.status], a.banned ? 'Có' : '', a.event || '', a.note, a.sale, fmtDate(a.soldAt)])
   return '﻿' + [head, ...rows].map(r => r.map(csvCell).join(',')).join('\r\n')
 }
 // Gắn ghi chú (tag): account Farm thì chuyển sang Special kèm ghi chú, còn lại chỉ đổi ghi chú

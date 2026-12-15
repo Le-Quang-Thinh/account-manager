@@ -1,5 +1,5 @@
 export type Status = 'farm' | 'special' | 'sold'
-export type Tab = 'list' | 'farm' | 'special' | 'sold' | 'tools'
+export type Tab = 'list' | 'farm' | 'special' | 'sold' | 'banned' | 'tools'
 export type BatchFilter = Set<number> // tập batch đang chọn; rỗng = tất cả batch
 export type StatusFilter = 'all' | Status
 
@@ -16,6 +16,7 @@ export interface Account {
   soldAt: number | null
   prev: Status
   addedAt: number
+  banned?: boolean // cờ bị ban: giữ nguyên trạng thái / ghi chú / thông tin bán, nhưng bị loại khỏi Farm (như Special)
 }
 
 export interface Settings {
@@ -52,6 +53,8 @@ export interface Ctx {
   setFb: (b: BatchFilter) => void
   fs: StatusFilter
   setFs: (s: StatusFilter) => void
+  fbn: StatusFilter // lọc trạng thái trong tab Bị ban (theo status gốc của account)
+  setFbn: (s: StatusFilter) => void
   fn: Set<string>
   setFn: (s: Set<string>) => void
   fe: string | null // lọc theo event (tab Special / Đã bán); null = tất cả, '' = không event

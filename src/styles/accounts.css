@@ -53,6 +53,14 @@ tr.tray td{padding:0;border-top:10px solid var(--bg);border-bottom:1px solid var
 .st.s-farm{background:var(--teal-bg);color:var(--teal-tx);border-color:rgba(74,220,230,.32)}
 .st.s-special{background:var(--amber-bg);color:var(--amber-tx);border-color:rgba(255,230,0,.34)}
 .st.s-sold{background:var(--slate-bg);color:var(--slate);border-color:rgba(185,169,204,.3)}
+/* cờ bị ban: nhãn nhỏ cạnh account, không thay trạng thái */
+.ban-tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;margin-right:8px;border-radius:4px;font-size:10.5px;font-weight:700;letter-spacing:.06em;vertical-align:middle;color:var(--danger);background:rgba(240,140,191,.12);border:1px solid rgba(240,140,191,.4);font-family:var(--sans, inherit)}
+.raw-wrap{display:flex;align-items:center;min-width:0}
+.raw-wrap .raw{min-width:0}
+tr.r.banned .raw b{text-decoration:line-through;text-decoration-color:var(--danger)}
+.ticks i.t-banned{background:var(--danger)}
+.sum-card.s-banned{--k:var(--danger)}
+.dot.banned{background:var(--danger)}
 .note-in{width:100%;min-width:140px;background:transparent;border:1px solid transparent;border-radius:5px;padding:4px 8px;font-size:13.5px}
 .note-in:hover{border-color:var(--line)}
 .note-in:focus{background:var(--raised);border-color:var(--focus);outline:none}

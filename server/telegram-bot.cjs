@@ -3,7 +3,7 @@
 const { Bot, InputFile } = require('grammy')
 const { rows, one } = require('./db.cjs')
 const { secretOk, linkChat, isLinked, userOfChat, switchUser, unlinkChat } = require('./telegram.cjs')
-const { addGreenraidBatch } = require('./store-api.cjs')
+const { addGreenraidBatch, ensureAccountsCols } = require('./store-api.cjs')
 const { addUser, setPassword, delUser, listUsers, find } = require('./user-admin.cjs')
 const { lockedFor, noteFail, clearFails } = require('./throttle.cjs')
 const notion = require('./notion.cjs')
@@ -117,10 +117,14 @@ function createBot(token) {
   }))
 
   bot.command('stats', withUser(async (ctx, u) => {
-    const r = await rows('SELECT status, COUNT(*) AS n FROM accounts WHERE user_id = $1 GROUP BY status', [u.id])
+    await ensureAccountsCols()
+    // account bị ban không tính vào Farm (giống web), đếm riêng
+    const r = await rows(`SELECT CASE WHEN status = 'farm' AND banned THEN 'banned' ELSE status END AS status, COUNT(*) AS n
+      FROM accounts WHERE user_id = $1 GROUP BY 1`, [u.id])
     const by = Object.fromEntries(r.map(x => [x.status, x.n]))
     const total = r.reduce((s, x) => s + x.n, 0)
-    return ctx.reply(`${u.username}\n` + Object.entries(STATUS).map(([k, v]) => `${v}: ${by[k] || 0}`).join('\n') + `\nTổng: ${total}`)
+    const banned = (await one('SELECT COUNT(*) AS n FROM accounts WHERE user_id = $1 AND banned', [u.id])).n
+    return ctx.reply(`${u.username}\n` + Object.entries(STATUS).map(([k, v]) => `${v}: ${by[k] || 0}`).join('\n') + `\nBị ban: ${banned}\nTổng: ${total}`)
   }))
 
   bot.command('search', withUser(async (ctx, u) => {
@@ -138,9 +142,10 @@ function createBot(token) {
   bot.command('export', withUser(async (ctx, u) => {
     const kind = (ctx.match || '').trim().toLowerCase()
     if (!['farm', 'special', 'sold', 'all'].includes(kind)) return ctx.reply('Dùng: /export farm | special | sold | all')
+    await ensureAccountsCols()
     const found = kind === 'all'
       ? await rows('SELECT raw FROM accounts WHERE user_id = $1 ORDER BY id', [u.id])
-      : await rows('SELECT raw FROM accounts WHERE user_id = $1 AND status = $2 ORDER BY id', [u.id, kind])
+      : await rows(`SELECT raw FROM accounts WHERE user_id = $1 AND status = $2${kind === 'farm' ? ' AND NOT banned' : ''} ORDER BY id`, [u.id, kind])
     if (!found.length) return ctx.reply('Không có account nào.')
     const d = new Date(), p = n => String(n).padStart(2, '0')
     const name = `${kind}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.txt`
